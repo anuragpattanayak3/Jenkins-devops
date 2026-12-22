@@ -1,11 +1,14 @@
 podTemplate(
     cloud: 'gke-jenkins',
+
     containers: [
         containerTemplate(
             name: 'builder',
             image: 'anuragpattanayak3/jenkins-agent-v1:latest',
             command: 'cat',
-            ttyEnabled: true
+            ttyEnabled: true,
+            resourceRequestCpu: '500m',
+            resourceRequestMemory: '1Gi'
         )
     ]
 ) {
@@ -15,48 +18,101 @@ podTemplate(
         stage('Verify Environment') {
             container('builder') {
                 sh '''
-                    cat /etc/os-release
                     java -version
+                    javac -version
                     ant -version
+                    git --version
                 '''
             }
         }
 
-        stage('Clone Git Repository') {
+        stage('Git Checkout') {
             container('builder') {
                 sh '''
-                    git clone https://github.com/nyrobert/ant-examples.git source
+                    rm -rf source
+
+                    git clone --branch master \
+                      https://github.com/nyrobert/ant-examples.git \
+                      source
                 '''
             }
         }
 
-        stage('Modify Build Configuration') {
+        stage('Backup Original Build XML') {
             container('builder') {
                 dir('source') {
                     sh '''
-                        echo "Original configuration:"
-                        cat build.xml
+                        cp build.xml build.xml.original
 
-                        echo "Creating alternate build configuration"
-                        cp build.xml build-original.xml
-
-                        echo "Current files:"
-                        ls -la
+                        echo "Original JAR definitions:"
+                        grep -n '<jar' build.xml
                     '''
                 }
             }
         }
 
-        stage('Run Ant Build') {
+        stage('Modify Build XML Using SED') {
             container('builder') {
                 dir('source') {
                     sh '''
-                        ant compile
-                        ant jar
-                        ant run-jar
+                        echo "===== Modifying build.xml ====="
+
+                        sed -i 's|<jar |<jar excludes="**/*.jar" |' build.xml
+
+                        echo "===== Updated JAR definitions ====="
+                        grep -n '<jar' build.xml
+
+                        echo "===== Changes made ====="
+                        diff -u build.xml.original build.xml || test $? -eq 1
                     '''
                 }
             }
+        }
+
+        stage('Compile Java') {
+            container('builder') {
+                dir('source') {
+                    sh 'ant compile'
+                }
+            }
+        }
+
+        stage('Package JAR') {
+            container('builder') {
+                dir('source') {
+                    sh 'ant jar'
+                }
+            }
+        }
+
+        stage('Execute Application') {
+            container('builder') {
+                dir('source') {
+                    sh 'ant run-jar'
+                }
+            }
+        }
+
+        stage('Verify Artifact') {
+            container('builder') {
+                dir('source') {
+                    sh '''
+                        ls -lh target/app.jar
+                        jar tf target/app.jar
+                    '''
+                }
+            }
+        }
+
+        stage('Archive Artifact') {
+            archiveArtifacts(
+                artifacts: 'source/target/app.jar',
+                fingerprint: true
+            )
+        }
+
+        stage('Build Complete') {
+            echo 'Java successfully compiled, packaged and executed!'
         }
     }
 }
