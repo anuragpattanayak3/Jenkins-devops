@@ -1,67 +1,62 @@
 podTemplate(
     cloud: 'gke-jenkins',
-
     containers: [
         containerTemplate(
             name: 'builder',
             image: 'anuragpattanayak3/jenkins-agent-v1:latest',
             command: 'cat',
-            ttyEnabled: true,
-            resourceRequestCpu: '500m',
-            resourceRequestMemory: '1Gi'
+            ttyEnabled: true
         )
     ]
 ) {
+
     node(POD_LABEL) {
 
-        stage('Verify Build Environment') {
+        stage('Verify Environment') {
             container('builder') {
                 sh '''
                     cat /etc/os-release
                     java -version
-                    javac -version
                     ant -version
-                    git --version
                 '''
             }
         }
 
-        stage('Git Checkout') {
+        stage('Clone Git Repository') {
             container('builder') {
                 sh '''
-                    git clone --branch master \
-                      https://github.com/nyrobert/ant-examples.git \
-                      source
+                    git clone https://github.com/nyrobert/ant-examples.git source
                 '''
             }
         }
 
-        stage('Compile Java') {
+        stage('Modify Build Configuration') {
             container('builder') {
                 dir('source') {
-                    sh 'ant compile'
+                    sh '''
+                        echo "Original configuration:"
+                        cat build.xml
+
+                        echo "Creating alternate build configuration"
+                        cp build.xml build-original.xml
+
+                        echo "Current files:"
+                        ls -la
+                    '''
                 }
             }
         }
 
-        stage('Create JAR') {
+        stage('Run Ant Build') {
             container('builder') {
                 dir('source') {
-                    sh 'ant jar'
+                    sh '''
+                        ant compile
+                        ant jar
+                        ant run-jar
+                    '''
                 }
             }
-        }
-
-        stage('Execute Java Application') {
-            container('builder') {
-                dir('source') {
-                    sh 'ant run-jar'
-                }
-            }
-        }
-
-        stage('Build Complete') {
-            echo 'Java compilation and Ant execution completed!'
         }
     }
 }
