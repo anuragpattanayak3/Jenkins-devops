@@ -1,0 +1,22 @@
+properties([parameters([string(name: 'IMAGE_NAME', defaultValue: 'java-ant-app'), string(name: 'IMAGE_TAG', defaultValue: 'v1')])])
+podTemplate(cloud: 'gke-jenkins', containers: [containerTemplate(name: 'buildkit', image: 'moby/buildkit:rootless', command: 'cat', ttyEnabled: true)]) {
+  node(POD_LABEL) {
+    stage('Checkout') { checkout scm }
+    stage('Build and push') {
+      container('buildkit') {
+        withCredentials([usernamePassword(credentialsId: 'dockerhub-credentials', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PAT')]) {
+          sh '''
+            set -eu
+            case "$IMAGE_NAME" in *[!a-z0-9._/-]*|'') echo 'Invalid image name' >&2; exit 1;; esac
+            case "$IMAGE_TAG" in *[!a-zA-Z0-9._-]*|'') echo 'Invalid image tag' >&2; exit 1;; esac
+            export DOCKER_CONFIG="$(mktemp -d)"
+            trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+            AUTH=$(printf '%s:%s' "$DOCKER_USER" "$DOCKER_PAT" | base64 | tr -d '\n')
+            printf '{"auths":{"https://<scrubbed-url-domain>/v1/":{"auth":"%s"}}}' "$AUTH" > "$DOCKER_CONFIG/config.json"
+            buildctl-daemonless.sh build --frontend dockerfile.v0 --local context=. --local dockerfile=. --output "type=image,name=docker.io/$DOCKER_USER/$IMAGE_NAME:$IMAGE_TAG,push=true"
+          '''
+        }
+      }
+    }
+  }
+}

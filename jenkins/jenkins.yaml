@@ -1,0 +1,4 @@
+# JCasC bootstrap example. Requires Configuration as Code and Job DSL plugins.
+# Mount jobs.groovy alongside this file in the Jenkins controller.
+jobs:
+  - file: /var/jenkins_home/casc/jobs.groovy

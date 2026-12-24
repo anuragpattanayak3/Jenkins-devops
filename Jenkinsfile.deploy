@@ -1,0 +1,19 @@
+properties([parameters([string(name: 'IMAGE_NAME', defaultValue: 'java-ant-app'), string(name: 'IMAGE_TAG', defaultValue: 'v1'), string(name: 'DOCKERHUB_USER', defaultValue: '')])])
+podTemplate(cloud: 'gke-jenkins', serviceAccount: 'jenkins-deployer', containers: [containerTemplate(name: 'kubectl', image: 'bitnami/kubectl:latest', command: 'cat', ttyEnabled: true)]) {
+  node(POD_LABEL) {
+    stage('Checkout') { checkout scm }
+    stage('Deploy') {
+      container('kubectl') {
+        sh '''
+          set -eu
+          case "$DOCKERHUB_USER/$IMAGE_NAME" in *[!a-z0-9._/-]*|/*|*/) echo 'Invalid image path' >&2; exit 1;; esac
+          case "$IMAGE_TAG" in *[!a-zA-Z0-9._-]*|'') echo 'Invalid tag' >&2; exit 1;; esac
+          kubectl apply -f kubernetes/app-deployment.yaml
+          kubectl apply -f kubernetes/app-service.yaml
+          kubectl -n apps set image deployment/java-ant-app "app=docker.io/$DOCKERHUB_USER/$IMAGE_NAME:$IMAGE_TAG"
+          kubectl -n apps rollout status deployment/java-ant-app --timeout=300s
+        '''
+      }
+    }
+  }
+}
