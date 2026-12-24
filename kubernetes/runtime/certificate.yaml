@@ -1,0 +1,7 @@
+apiVersion: networking.gke.io/v1
+kind: ManagedCertificate
+metadata:
+  name: nginx-app-cert
+  namespace: apps
+spec:
+  domains: [app.example.com]

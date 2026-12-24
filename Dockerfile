@@ -1,6 +1,4 @@
-FROM amazonlinux:2023
-RUN dnf install -y java-21-amazon-corretto-devel ant git ca-certificates && dnf clean all
-WORKDIR /workspace
-COPY . /workspace
-# Build example: replace with a real application entrypoint for deployments.
-CMD ["/bin/sh", "-c", "java -version && ant -version"]
+FROM nginx:1.27-alpine
+COPY web/index.html /usr/share/nginx/html/index.html
+EXPOSE 80
+HEALTHCHECK --interval=30s --timeout=3s CMD wget -q -O /dev/null http://<scrubbed-url-domain> || exit 1

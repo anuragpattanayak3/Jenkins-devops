@@ -1,19 +1,49 @@
-properties([parameters([string(name: 'IMAGE_NAME', defaultValue: 'java-ant-app'), string(name: 'IMAGE_TAG', defaultValue: 'v1'), string(name: 'DOCKERHUB_USER', defaultValue: '')])])
-podTemplate(cloud: 'gke-jenkins', serviceAccount: 'jenkins-deployer', containers: [containerTemplate(name: 'kubectl', image: 'bitnami/kubectl:latest', command: 'cat', ttyEnabled: true)]) {
-  node(POD_LABEL) {
-    stage('Checkout') { checkout scm }
+pipeline {
+  agent { label 'gcp-provisioner' }
+  options { disableConcurrentBuilds(); timestamps() }
+  parameters {
+    string(name: 'IMAGE_REF', defaultValue: '', description: 'docker.io/user/repository:immutable-tag')
+  }
+  environment {
+    PROJECT_ID = 'REPLACE_GCP_PROJECT_ID'
+    REGION = 'asia-south1'
+    CLUSTER_NAME = 'jenkins-app'
+    NODE_SERVICE_ACCOUNT = 'REPLACE_NODE_SA_EMAIL'
+    TF_IN_AUTOMATION = 'true'
+  }
+  stages {
+    stage('Checkout') { steps { checkout scm } }
+    stage('Validate') {
+      steps { sh '''set -eu
+        test -n "$IMAGE_REF"
+        case "$IMAGE_REF" in docker.io/*:*) ;; *) echo 'Expected docker.io/user/repo:tag' >&2; exit 1;; esac
+        test "$PROJECT_ID" != REPLACE_GCP_PROJECT_ID
+        test "$NODE_SERVICE_ACCOUNT" != REPLACE_NODE_SA_EMAIL
+        terraform -chdir=terraform/app-cluster fmt -check
+        terraform -chdir=terraform/app-cluster init -input=false
+        terraform -chdir=terraform/app-cluster validate
+      ''' }
+    }
+    stage('Provision or reconcile GKE') {
+      steps { sh '''set -eu
+        terraform -chdir=terraform/app-cluster apply -input=false -auto-approve \
+          -var="project_id=$PROJECT_ID" -var="region=$REGION" \
+          -var="cluster_name=$CLUSTER_NAME" -var="node_service_account=$NODE_SERVICE_ACCOUNT"
+      ''' }
+    }
     stage('Deploy') {
-      container('kubectl') {
-        sh '''
-          set -eu
-          case "$DOCKERHUB_USER/$IMAGE_NAME" in *[!a-z0-9._/-]*|/*|*/) echo 'Invalid image path' >&2; exit 1;; esac
-          case "$IMAGE_TAG" in *[!a-zA-Z0-9._-]*|'') echo 'Invalid tag' >&2; exit 1;; esac
-          kubectl apply -f kubernetes/app-deployment.yaml
-          kubectl apply -f kubernetes/app-service.yaml
-          kubectl -n apps set image deployment/java-ant-app "app=docker.io/$DOCKERHUB_USER/$IMAGE_NAME:$IMAGE_TAG"
-          kubectl -n apps rollout status deployment/java-ant-app --timeout=300s
-        '''
-      }
+      steps { sh '''set -eu
+        export KUBECONFIG="$(mktemp)"
+        trap 'rm -f "$KUBECONFIG"' EXIT
+        gcloud container clusters get-credentials "$CLUSTER_NAME" --region "$REGION" --project "$PROJECT_ID"
+        kubectl apply -f kubernetes/runtime/namespace.yaml
+        kubectl apply -f kubernetes/runtime/deployment.yaml
+        kubectl apply -f kubernetes/runtime/service.yaml
+        kubectl apply -f kubernetes/runtime/hpa.yaml
+        kubectl -n apps set image deployment/nginx-app "web=$IMAGE_REF"
+        kubectl -n apps rollout status deployment/nginx-app --timeout=600s
+        kubectl -n apps get pods,svc,hpa
+      ''' }
     }
   }
 }
