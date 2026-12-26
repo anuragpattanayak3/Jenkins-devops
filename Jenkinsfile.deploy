@@ -1,0 +1,24 @@
+pipeline {
+  agent { label 'gcp-provisioner' }
+  options { timestamps(); disableConcurrentBuilds() }
+  parameters { string(name: 'IMAGE_REF', defaultValue: '', description: 'docker.io/user/image:tag') }
+  environment { PROJECT_ID = 'REPLACE_PROJECT_ID'; CLUSTER_NAME = 'jenkins-app'; REGION = 'asia-south1' }
+  stages {
+    stage('Checkout') { steps { checkout scm } }
+    stage('Validate') { steps { sh '''set -eu
+      case "$IMAGE_REF" in docker.io/*:*) ;; *) echo 'Provide docker.io/user/image:tag' >&2; exit 1;; esac
+      test "$PROJECT_ID" != REPLACE_PROJECT_ID
+    ''' } }
+    stage('Deploy to existing GKE') { steps { sh '''set -eu
+      export KUBECONFIG="$(mktemp)"; trap 'rm -f "$KUBECONFIG"' EXIT
+      gcloud container clusters get-credentials "$CLUSTER_NAME" --region "$REGION" --project "$PROJECT_ID"
+      kubectl apply -f kubernetes/runtime/namespace.yaml
+      kubectl apply -f kubernetes/runtime/deployment.yaml
+      kubectl apply -f kubernetes/runtime/service.yaml
+      kubectl apply -f kubernetes/runtime/hpa.yaml
+      kubectl -n apps set image deployment/nginx-app "web=$IMAGE_REF"
+      kubectl -n apps rollout status deployment/nginx-app --timeout=600s
+      kubectl -n apps get deployments,pods,services,hpa
+    ''' } }
+  }
+}
