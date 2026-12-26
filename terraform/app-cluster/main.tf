@@ -7,7 +7,7 @@ terraform {
     }
   }
   backend "gcs" {
-    bucket = "YOUR_UNIQUE_TF_STATE_BUCKET"
+    bucket = " artifactory-bucket-jenkins"
     prefix = "gke/production"
   }
 }
