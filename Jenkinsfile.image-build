@@ -1,0 +1,31 @@
+pipeline {
+  agent { label 'docker-builder' }
+  options { timestamps() }
+  parameters {
+    string(name: 'IMAGE_NAME', defaultValue: 'jenkins-nginx-demo')
+    string(name: 'IMAGE_TAG', defaultValue: 'v1')
+  }
+  stages {
+    stage('Checkout') { steps { checkout scm } }
+    stage('Build and push') {
+      steps {
+        withCredentials([usernamePassword(credentialsId: 'dockerhub-credentials', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PAT')]) {
+          sh '''set -eu
+            case "$IMAGE_NAME" in *[!a-z0-9._-]*|'') exit 1;; esac
+            case "$IMAGE_TAG" in *[!a-zA-Z0-9._-]*|'') exit 1;; esac
+            export DOCKER_CONFIG="$(mktemp -d)"
+            trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+            printf '%s' "$DOCKER_PAT" | docker login --username "$DOCKER_USER" --password-stdin
+            docker build -t "docker.io/$DOCKER_USER/$IMAGE_NAME:$IMAGE_TAG" .
+            docker push "docker.io/$DOCKER_USER/$IMAGE_NAME:$IMAGE_TAG"
+            printf 'docker.io/%s/%s:%s' "$DOCKER_USER" "$IMAGE_NAME" "$IMAGE_TAG" > image-ref.txt
+          '''
+          script { env.BUILT_IMAGE_REF = readFile('image-ref.txt').trim() }
+        }
+      }
+    }
+    stage('Trigger deployment') {
+      steps { build job: 'deploy-application', wait: true, propagate: true, parameters: [string(name: 'IMAGE_REF', value: env.BUILT_IMAGE_REF)] }
+    }
+  }
+}
